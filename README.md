@@ -44,7 +44,13 @@ psql "$DATABASE_URL" -f schema.sql
 ```bash
 python scrape_jobs.py   # pulls fresh postings
 python score_jobs.py    # scores anything new
+python score_jobs.py --rescore   # rescore everything after editing config.py
 ```
+
+Each scoring run also refreshes the stale flag and marks cross-site duplicates.
+The queue hides out-of-area (non-US, or on-site outside `LOCAL_STATES`),
+duplicate, and stale postings. If you pulled an older version, re-run
+`psql "$DATABASE_URL" -f schema.sql` to add the new columns.
 
 Then check your queue:
 

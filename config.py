@@ -42,11 +42,26 @@ STACK_KEYWORDS = {
     "data engineer": 2,
     "git": 1,
     "ci/cd": 1,
+    # analyst-side signals, so BI / data analyst roles aren't buried
+    "data analyst": 2,
+    "business intelligence": 2,
+    "tableau": 2,
+    "looker": 2,
+    "dashboard": 2,
+    "data visualization": 1,
+    "excel": 1,
 }
 
-# Title signals
-JUNIOR_TITLE_TERMS = ["junior", "entry level", "entry-level", "associate", "grad", "new grad", "i "]
-SENIOR_TITLE_TERMS = ["senior", "sr.", "staff", "principal", "lead ", "manager", "director", "architect"]
+# Title signals. Matched as whole words, case-insensitively ("i" matches
+# "Data Analyst I" but not "AI Engineer"; "staff" doesn't match "staffing").
+JUNIOR_TITLE_TERMS = [
+    "junior", "jr", "entry level", "entry-level", "associate", "graduate", "grad",
+    "new grad", "early career", "apprentice", "i",
+]
+SENIOR_TITLE_TERMS = [
+    "senior", "sr", "staff", "principal", "lead", "manager", "director", "dir",
+    "head of", "vp", "vice president", "chief", "architect", "iii", "iv",
+]
 
 TITLE_BONUS = 5
 SENIORITY_PENALTY = -10
@@ -56,3 +71,10 @@ SENIORITY_PENALTY = -10
 MAX_YEARS_FOR_JUNIOR = 2
 
 STALE_DAYS = 30
+
+# --- Location -------------------------------------------------------------
+# A posting is "in area" if it's in the US and either remote or in one of these
+# states. Everything else (non-US, or on-site elsewhere in the US) is flagged
+# out_of_area and dropped from job_review_queue. IL is here because the
+# Milwaukee search radius reaches the North Chicago / Lake County corridor.
+LOCAL_STATES = ["WI", "IL"]

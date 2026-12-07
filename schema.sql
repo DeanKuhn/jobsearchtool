@@ -34,6 +34,11 @@ CREATE TABLE IF NOT EXISTS job_scores (
     scored_at                TIMESTAMPTZ DEFAULT now()
 );
 
+-- Added later; safe to re-run against an existing database.
+ALTER TABLE job_scores ADD COLUMN IF NOT EXISTS out_of_area BOOLEAN;   -- non-US, or on-site outside LOCAL_STATES
+ALTER TABLE job_scores ADD COLUMN IF NOT EXISTS duplicate_of INTEGER   -- same job scraped from another site
+    REFERENCES raw_jobs(id) ON DELETE SET NULL;
+
 CREATE TABLE IF NOT EXISTS job_status (
     job_id      INTEGER PRIMARY KEY REFERENCES raw_jobs(id) ON DELETE CASCADE,
     status      TEXT DEFAULT 'new',   -- new, reviewing, applied, skipped, rejected, interview
@@ -41,7 +46,8 @@ CREATE TABLE IF NOT EXISTS job_status (
     updated_at  TIMESTAMPTZ DEFAULT now()
 );
 
--- Convenience view: everything you'd actually want to triage, best matches first
+-- Convenience view: everything you'd actually want to triage, best matches first.
+-- Hides out-of-area postings, cross-site duplicates, and stale (30+ day) postings.
 CREATE OR REPLACE VIEW job_review_queue AS
 SELECT
     r.id,
@@ -60,4 +66,7 @@ FROM raw_jobs r
 JOIN job_scores s ON s.job_id = r.id
 LEFT JOIN job_status st ON st.job_id = r.id
 WHERE COALESCE(st.status, 'new') = 'new'
+  AND NOT COALESCE(s.out_of_area, false)
+  AND s.duplicate_of IS NULL
+  AND NOT COALESCE(s.is_stale, false)
 ORDER BY s.total_score DESC, r.date_posted DESC;
