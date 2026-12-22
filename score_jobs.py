@@ -29,6 +29,14 @@ from dotenv import load_dotenv # type:ignore
 
 from config import (
     STACK_KEYWORDS,
+    STACK_SCORE_CAP,
+    TITLE_ROLE_TERMS,
+    OFF_TARGET_PENALTY,
+    TITLE_EXCLUDE_TERMS,
+    TITLE_EXCLUDE_PENALTY,
+    YEARS_SOFT_LIMIT,
+    YEARS_PENALTY_PER_YEAR,
+    YEARS_PENALTY_CAP,
     JUNIOR_TITLE_TERMS,
     SENIOR_TITLE_TERMS,
     TITLE_BONUS,
@@ -47,15 +55,17 @@ if not DATABASE_URL:
 
 # --- Matching helpers ---------------------------------------------------------
 
-def _term_regex(terms, end_boundary=True):
+def _term_regex(terms, suffix=""):
     parts = "|".join(re.escape(t.strip()) for t in terms)
-    tail = r"(?![a-z0-9])" if end_boundary else ""
-    return re.compile(rf"(?<![a-z0-9])(?:{parts}){tail}", re.IGNORECASE)
+    return re.compile(rf"(?<![a-z0-9])(?:{parts}){suffix}(?![a-z0-9])", re.IGNORECASE)
 
 
-# Stack keywords only need a leading boundary: "data engineer" should still hit
-# "data engineering", but "git" must not hit "digital" and "aws" not "laws".
-STACK_PATTERNS = {kw: _term_regex([kw], end_boundary=False) for kw in STACK_KEYWORDS}
+# Stack keywords are whole words with an optional plural / "-ing": "data
+# engineer" hits "data engineering" and "dashboard" hits "dashboards", but
+# "git" doesn't hit "digital" and "excel" doesn't hit "excellent".
+STACK_PATTERNS = {kw: _term_regex([kw], suffix=r"(?:s|ing)?") for kw in STACK_KEYWORDS}
+TITLE_ROLE_PATTERNS = {t: _term_regex([t], suffix=r"(?:s|ing)?") for t in TITLE_ROLE_TERMS}
+TITLE_EXCLUDE_RE = _term_regex(TITLE_EXCLUDE_TERMS)
 JUNIOR_TITLE_RE = _term_regex(JUNIOR_TITLE_TERMS)
 SENIOR_TITLE_RE = _term_regex(SENIOR_TITLE_TERMS)
 
@@ -90,14 +100,30 @@ LOCAL_STATES_SET = {s.upper() for s in LOCAL_STATES}
 
 
 def score_stack(text: str) -> int:
-    return sum(STACK_KEYWORDS[kw] for kw, pat in STACK_PATTERNS.items() if pat.search(text))
+    raw = sum(STACK_KEYWORDS[kw] for kw, pat in STACK_PATTERNS.items() if pat.search(text))
+    return min(raw, STACK_SCORE_CAP)
+
+
+def title_relevance(title: str) -> int:
+    t = title or ""
+    if TITLE_EXCLUDE_RE.search(t):
+        return TITLE_EXCLUDE_PENALTY
+    best = max((pts for term, pts in TITLE_ROLE_TERMS.items()
+                if TITLE_ROLE_PATTERNS[term].search(t)), default=0)
+    return best if best else OFF_TARGET_PENALTY
 
 
 def title_signal(title: str) -> tuple:
     t = title or ""
-    bonus = TITLE_BONUS if JUNIOR_TITLE_RE.search(t) else 0
     penalty = SENIORITY_PENALTY if SENIOR_TITLE_RE.search(t) else 0
+    # "Associate Director" is not a junior role
+    bonus = TITLE_BONUS if JUNIOR_TITLE_RE.search(t) and not penalty else 0
     return bonus, penalty
+
+
+def years_penalty(years: int) -> int:
+    over = max(0, years - YEARS_SOFT_LIMIT)
+    return max(YEARS_PENALTY_CAP, over * YEARS_PENALTY_PER_YEAR)
 
 
 def years_required(text: str) -> int:
@@ -154,6 +180,7 @@ def is_out_of_area(location, is_remote) -> bool:
 def score_row(job_id, title, description, date_posted, location, is_remote):
     description = description or ""
     stack = score_stack(description)
+    relevance = title_relevance(title)
     t_bonus, s_penalty = title_signal(title)
     years = years_required(description)
 
@@ -164,13 +191,17 @@ def score_row(job_id, title, description, date_posted, location, is_remote):
     if date_posted:
         is_stale = (date.today() - date_posted) > timedelta(days=STALE_DAYS)
 
-    total = stack + t_bonus + s_penalty
     if mismatch:
-        total -= 10  # extra penalty: title says junior, description says otherwise
+        y_penalty = -10  # title says junior, description says otherwise
+    else:
+        y_penalty = years_penalty(years)
+
+    total = stack + relevance + t_bonus + s_penalty + y_penalty
 
     out_of_area = is_out_of_area(location, is_remote)
 
-    return (job_id, stack, t_bonus, s_penalty, years, mismatch, is_stale, total, out_of_area)
+    return (job_id, stack, t_bonus, s_penalty, years, mismatch, is_stale, total, out_of_area,
+            relevance, y_penalty, not description.strip())
 
 
 # --- Duplicate detection --------------------------------------------------------
@@ -285,7 +316,8 @@ LEFT JOIN job_scores s ON s.job_id = r.id
 UPSERT_SCORE_SQL = """
 INSERT INTO job_scores (
     job_id, stack_score, title_bonus, seniority_penalty,
-    years_required, experience_mismatch, is_stale, total_score, out_of_area
+    years_required, experience_mismatch, is_stale, total_score, out_of_area,
+    title_relevance, years_penalty, no_description
 )
 VALUES %s
 ON CONFLICT (job_id) DO UPDATE SET
@@ -297,12 +329,16 @@ ON CONFLICT (job_id) DO UPDATE SET
     is_stale = EXCLUDED.is_stale,
     total_score = EXCLUDED.total_score,
     out_of_area = EXCLUDED.out_of_area,
+    title_relevance = EXCLUDED.title_relevance,
+    years_penalty = EXCLUDED.years_penalty,
+    no_description = EXCLUDED.no_description,
     scored_at = now()
 """
 
 REFRESH_STALE_SQL = """
 UPDATE job_scores s
-SET is_stale = (r.date_posted IS NOT NULL AND r.date_posted < current_date - %s)
+-- no posted date (common on LinkedIn): fall back to when we first scraped it
+SET is_stale = (COALESCE(r.date_posted, r.first_scraped_at::date) < current_date - %s)
 FROM raw_jobs r
 WHERE r.id = s.job_id
 """
@@ -313,7 +349,9 @@ def run(rescore: bool = False):
     try:
         with conn:
             with conn.cursor() as cur:
-                cur.execute(FETCH_SQL.format(where="" if rescore else "WHERE s.job_id IS NULL"))
+                cur.execute(FETCH_SQL.format(where="" if rescore else
+                    # new rows, plus rows whose description was backfilled since
+                    "WHERE s.job_id IS NULL OR (s.no_description AND coalesce(r.description, '') <> '')"))
                 rows = cur.fetchall()
                 scored = [score_row(*row) for row in rows]
                 if scored:

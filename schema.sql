@@ -38,6 +38,9 @@ CREATE TABLE IF NOT EXISTS job_scores (
 ALTER TABLE job_scores ADD COLUMN IF NOT EXISTS out_of_area BOOLEAN;   -- non-US, or on-site outside LOCAL_STATES
 ALTER TABLE job_scores ADD COLUMN IF NOT EXISTS duplicate_of INTEGER   -- same job scraped from another site
     REFERENCES raw_jobs(id) ON DELETE SET NULL;
+ALTER TABLE job_scores ADD COLUMN IF NOT EXISTS title_relevance INTEGER;  -- how on-target the title is
+ALTER TABLE job_scores ADD COLUMN IF NOT EXISTS years_penalty INTEGER;    -- years-of-experience penalty (any title)
+ALTER TABLE job_scores ADD COLUMN IF NOT EXISTS no_description BOOLEAN;   -- scored on title alone
 
 CREATE TABLE IF NOT EXISTS job_status (
     job_id      INTEGER PRIMARY KEY REFERENCES raw_jobs(id) ON DELETE CASCADE,
@@ -61,7 +64,12 @@ SELECT
     s.total_score,
     s.experience_mismatch,
     s.is_stale,
-    COALESCE(st.status, 'new') AS status
+    COALESCE(st.status, 'new') AS status,
+    -- appended (CREATE OR REPLACE VIEW can only add columns at the end)
+    s.stack_score,
+    s.title_relevance,
+    s.years_required,
+    s.no_description
 FROM raw_jobs r
 JOIN job_scores s ON s.job_id = r.id
 LEFT JOIN job_status st ON st.job_id = r.id

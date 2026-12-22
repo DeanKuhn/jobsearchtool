@@ -34,7 +34,9 @@ INSERT INTO raw_jobs (
 )
 VALUES %s
 ON CONFLICT (job_url) DO UPDATE SET
-    last_seen_at = now()
+    last_seen_at = now(),
+    -- LinkedIn sometimes comes back without a description; fill it in later
+    description = COALESCE(NULLIF(raw_jobs.description, ''), EXCLUDED.description)
 """
 
 
@@ -73,11 +75,17 @@ def run():
 
     for search_term, location in SEARCHES:
         print(f"Scraping: '{search_term}' in '{location}'...")
+        remote = location.strip().lower() == "remote"
         try:
             df = scrape_jobs(
                 site_name=SITES,
                 search_term=search_term,
-                location=location,
+                # Google Jobs ignores search_term; it needs its own query string
+                google_search_term=(f"{search_term} remote jobs since last week" if remote
+                                    else f"{search_term} jobs near {location} since last week"),
+                # "Remote" isn't a place: search the US with the remote filter on
+                location="United States" if remote else location,
+                is_remote=remote,
                 results_wanted=RESULTS_WANTED_PER_SEARCH,
                 hours_old=HOURS_OLD,
                 country_indeed="USA",
