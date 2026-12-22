@@ -134,6 +134,19 @@ YEARS_PENALTY_CAP = -10
 
 STALE_DAYS = 30
 
+# --- New-grad friendly -------------------------------------------------------
+# Descriptions that say internships / projects / coursework count, or that
+# target new grads, get a bonus and the grad_friendly flag.
+GRAD_FRIENDLY_PATTERN = (
+    r"recent(?:ly)?\s+grad|new\s+grad|entry[- ]level|early[- ]career|"
+    r"internships?,?\s+(?:co-ops?,?\s+)?(?:or|and)\s+(?:substantial\s+)?(?:hands-on\s+)?projects?|"
+    r"including\s+(?:relevant\s+)?internships?|"
+    r"projects?\s+(?:may|will|can)\s+be\s+considered|"
+    r"(?:academic\s+)?coursework|personal\s+projects?|"
+    r"\b0\s*(?:-|–|to)\s*[12]\s*(?:\+\s*)?years?"
+)
+GRAD_FRIENDLY_BONUS = 6
+
 # --- Location -------------------------------------------------------------
 # A posting is "in area" if it's in the US and either remote or in one of these
 # states. Everything else (non-US, or on-site elsewhere in the US) is flagged

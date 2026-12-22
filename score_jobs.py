@@ -37,6 +37,8 @@ from config import (
     YEARS_SOFT_LIMIT,
     YEARS_PENALTY_PER_YEAR,
     YEARS_PENALTY_CAP,
+    GRAD_FRIENDLY_PATTERN,
+    GRAD_FRIENDLY_BONUS,
     JUNIOR_TITLE_TERMS,
     SENIOR_TITLE_TERMS,
     TITLE_BONUS,
@@ -66,6 +68,7 @@ def _term_regex(terms, suffix=""):
 STACK_PATTERNS = {kw: _term_regex([kw], suffix=r"(?:s|ing)?") for kw in STACK_KEYWORDS}
 TITLE_ROLE_PATTERNS = {t: _term_regex([t], suffix=r"(?:s|ing)?") for t in TITLE_ROLE_TERMS}
 TITLE_EXCLUDE_RE = _term_regex(TITLE_EXCLUDE_TERMS)
+GRAD_FRIENDLY_RE = re.compile(GRAD_FRIENDLY_PATTERN, re.IGNORECASE)
 JUNIOR_TITLE_RE = _term_regex(JUNIOR_TITLE_TERMS)
 SENIOR_TITLE_RE = _term_regex(SENIOR_TITLE_TERMS)
 
@@ -196,12 +199,16 @@ def score_row(job_id, title, description, date_posted, location, is_remote):
     else:
         y_penalty = years_penalty(years)
 
+    grad_friendly = bool(GRAD_FRIENDLY_RE.search(description))
+
     total = stack + relevance + t_bonus + s_penalty + y_penalty
+    if grad_friendly:
+        total += GRAD_FRIENDLY_BONUS
 
     out_of_area = is_out_of_area(location, is_remote)
 
     return (job_id, stack, t_bonus, s_penalty, years, mismatch, is_stale, total, out_of_area,
-            relevance, y_penalty, not description.strip())
+            relevance, y_penalty, not description.strip(), grad_friendly)
 
 
 # --- Duplicate detection --------------------------------------------------------
@@ -317,7 +324,7 @@ UPSERT_SCORE_SQL = """
 INSERT INTO job_scores (
     job_id, stack_score, title_bonus, seniority_penalty,
     years_required, experience_mismatch, is_stale, total_score, out_of_area,
-    title_relevance, years_penalty, no_description
+    title_relevance, years_penalty, no_description, grad_friendly
 )
 VALUES %s
 ON CONFLICT (job_id) DO UPDATE SET
@@ -332,6 +339,7 @@ ON CONFLICT (job_id) DO UPDATE SET
     title_relevance = EXCLUDED.title_relevance,
     years_penalty = EXCLUDED.years_penalty,
     no_description = EXCLUDED.no_description,
+    grad_friendly = EXCLUDED.grad_friendly,
     scored_at = now()
 """
 
